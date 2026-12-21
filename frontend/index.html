@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tetris DQN</title>
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="top-left">
+      <span class="brand">Tetris DQN</span>
+      <span id="hw-pill" class="meta-pill">
+        <span id="train-dot" class="dot"></span>
+        <span id="gpu-label">Conectando</span>
+      </span>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="train">Entrenar</button>
+      <button class="tab" data-tab="arena">Comparar</button>
+      <button class="tab" data-tab="showcase">Jugar</button>
+    </nav>
+
+    <div class="top-right">
+      <button id="btn-toggle-train" class="btn primary">Entrenar</button>
+      <button id="btn-settings" class="btn icon" title="Ajustes de recompensas y modelo">Ajustes</button>
+    </div>
+  </header>
+
+  <!-- Slide-over Settings Drawer (hidden by default) -->
+  <div id="drawer-backdrop" class="drawer-backdrop"></div>
+  <aside id="settings-drawer" class="drawer" aria-hidden="true">
+    <div class="drawer-head">
+      <h2>Ajustes</h2>
+      <button id="btn-close-drawer" class="btn ghost">Cerrar</button>
+    </div>
+
+    <div class="drawer-body">
+      <div class="section-label">Perfil de recompensas</div>
+      <div class="segmented" id="reward-mode-group">
+        <button data-mode="tetris_only" class="active">Solo Tetris</button>
+        <button data-mode="nes">NES clásico</button>
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head">
+          <label for="inp-survive">Sobrevivir por pieza</label>
+          <span id="val-survive">+1.0</span>
+        </div>
+        <input id="inp-survive" type="range" min="0" max="5" step="0.5" value="1" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head">
+          <label for="inp-nesscale">Multiplicador premios</label>
+          <span id="val-nesscale">1.0x</span>
+        </div>
+        <input id="inp-nesscale" type="range" min="0.25" max="3" step="0.25" value="1" />
+        <div class="mono-note" id="line-formula">1L 0 · 2L 0 · 3L 0 · 4L +1200</div>
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head">
+          <label for="inp-gameover">Penalización Game Over</label>
+          <span id="val-gameover">-1800</span>
+        </div>
+        <input id="inp-gameover" type="range" min="-3000" max="0" step="100" value="-1800" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head">
+          <label for="inp-holeshape">Shaping Φ(huecos)</label>
+          <span id="val-holeshape">0 (puro)</span>
+        </div>
+        <input id="inp-holeshape" type="range" min="0" max="150" step="10" value="0" />
+        <div class="mono-note">F = γ·Φ(s') − Φ(s) · castiga tapar y premia destapar</div>
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head">
+          <label for="inp-gamma">Paciencia (γ)</label>
+          <span id="val-gamma">0.985</span>
+        </div>
+        <input id="inp-gamma" type="range" min="0.95" max="0.995" step="0.005" value="0.985" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head">
+          <label for="inp-epsdecay">Pasos decay exploración (ε)</label>
+          <span id="val-epsdecay">40k</span>
+        </div>
+        <input id="inp-epsdecay" type="range" min="15000" max="150000" step="5000" value="40000" />
+      </div>
+
+      <div class="drawer-actions">
+        <button id="btn-apply-cfg" class="btn primary full">Guardar ajustes</button>
+        <button id="btn-reset" class="btn danger full">Reiniciar red desde cero</button>
+      </div>
+
+      <div class="drawer-divider"></div>
+      <div class="section-row">
+        <span class="section-label">Modelos guardados</span>
+        <button id="btn-save-ckpt" class="btn ghost small">+ Guardar</button>
+      </div>
+      <div id="checkpoint-list" class="checkpoint-list"></div>
+    </div>
+  </aside>
+
+  <main class="container">
+    <!-- ==================== TAB 1: ENTRENAR ==================== -->
+    <section id="tab-train" class="tab-panel active">
+      <div class="metrics-bar">
+        <div class="metric">
+          <span class="m-label">Episodios</span>
+          <span id="kpi-episodes" class="m-val">0</span>
+        </div>
+        <div class="metric">
+          <span class="m-label">Puntos NES</span>
+          <span id="kpi-avg-nes" class="m-val accent">0</span>
+        </div>
+        <div class="metric">
+          <span class="m-label">Líneas</span>
+          <span id="kpi-avg-lines" class="m-val">0.0</span>
+        </div>
+        <div class="metric">
+          <span class="m-label">Tetrises (4L)</span>
+          <span id="kpi-tetris-pct" class="m-val">0%</span>
+        </div>
+        <div class="metric">
+          <span class="m-label">Récord NES</span>
+          <span id="kpi-best-nes" class="m-val">0</span>
+        </div>
+        <div class="metric">
+          <span class="m-label">Velocidad</span>
+          <span id="kpi-sps" class="m-val muted">0 /s</span>
+        </div>
+
+        <div class="speed-control">
+          <div class="segmented" id="speed-mode-group">
+            <button data-speed="watch">Ver</button>
+            <button data-speed="fast" class="active">Rápido</button>
+            <button data-speed="turbo">Turbo</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="train-boards" class="boards-grid"></div>
+
+      <div class="bottom-strip">
+        <div class="chart-wrap">
+          <div class="strip-head">
+            <span>Progreso (puntos NES por partida)</span>
+            <span id="buffer-badge" class="muted">Buffer 0 / 250k</span>
+          </div>
+          <canvas id="learning-chart" width="840" height="150"></canvas>
+        </div>
+
+        <div class="models-strip">
+          <div class="strip-head">
+            <span>Checkpoints</span>
+            <button id="btn-save-ckpt-inline" class="btn ghost small">+ Guardar</button>
+          </div>
+          <div id="checkpoint-pills" class="ckpt-pills"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: COMPARAR ==================== -->
+    <section id="tab-arena" class="tab-panel">
+      <div class="toolbar">
+        <div class="arena-selects">
+          <select class="arena-model-select" data-slot="0"></select>
+          <select class="arena-model-select" data-slot="1"></select>
+          <select class="arena-model-select" data-slot="2"></select>
+          <select class="arena-model-select" data-slot="3"></select>
+        </div>
+        <div class="toolbar-actions">
+          <label class="toggle-line">
+            <input type="checkbox" id="chk-arena-2ply" />
+            <span>2-Ply</span>
+          </label>
+          <label class="inline-range">
+            <span id="arena-speed-val">120ms</span>
+            <input id="arena-speed" type="range" min="25" max="400" step="15" value="120" />
+          </label>
+          <button id="btn-arena-start" class="btn primary">Comparar</button>
+          <button id="btn-arena-pause" class="btn ghost">Pausar</button>
+          <button id="btn-arena-restart" class="btn ghost">Otra semilla</button>
+        </div>
+      </div>
+
+      <div id="arena-stage" class="arena-stage">
+        <div class="empty-msg">Selecciona los modelos arriba y pulsa Comparar para verlos jugar la misma partida.</div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: JUGAR (EXHIBICIÓN) ==================== -->
+    <section id="tab-showcase" class="tab-panel">
+      <div class="toolbar showcase-toolbar">
+        <select id="showcase-model" class="model-select-lg"></select>
+        <div class="segmented" id="sc-speed-group">
+          <button data-mult="0.5">0.5x</button>
+          <button data-mult="1" class="active">1x</button>
+          <button data-mult="3">3x</button>
+          <button data-mult="30">Max</button>
+        </div>
+        <div class="toolbar-actions">
+          <button id="btn-sc-play" class="btn primary">Jugar</button>
+          <button id="btn-sc-pause" class="btn ghost">Pausar</button>
+          <button id="btn-sc-restart" class="btn ghost">Reiniciar</button>
+        </div>
+      </div>
+
+      <div class="showcase-stage">
+        <canvas id="showcase-canvas" width="320" height="640"></canvas>
+
+        <div class="showcase-hud">
+          <div class="hud-block">
+            <span class="m-label">Siguiente</span>
+            <canvas id="showcase-next" width="104" height="72"></canvas>
+          </div>
+          <div class="hud-block">
+            <span class="m-label">Puntos NES</span>
+            <span id="sc-nes" class="hud-num accent">0</span>
+          </div>
+          <div class="hud-row">
+            <div class="hud-block">
+              <span class="m-label">Líneas</span>
+              <span id="sc-lines" class="hud-num">0</span>
+            </div>
+            <div class="hud-block">
+              <span class="m-label">4L (Tetris)</span>
+              <span id="sc-tetrises" class="hud-num">0</span>
+            </div>
+          </div>
+          <div class="mono-note" id="sc-combos">1L: 0 · 2L: 0 · 3L: 0 · 4L: 0</div>
+
+          <div class="hud-divider"></div>
+
+          <label class="toggle-line">
+            <input type="checkbox" id="chk-sc-2ply" checked />
+            <span>Pensar 2 piezas (2-Ply)</span>
+          </label>
+
+          <label class="toggle-line">
+            <input type="checkbox" id="chk-xray" />
+            <span>Mostrar atención CNN</span>
+          </label>
+
+          <div id="xray-summary" class="xray-summary"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js?v=5"></script>
+</body>
+</html>

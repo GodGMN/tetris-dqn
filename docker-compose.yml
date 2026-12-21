@@ -1,0 +1,10 @@
+services:
+  tetris-dqn:
+    build: .
+    container_name: tetris-dqn-studio
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./checkpoints:/app/checkpoints
+      - ./frontend:/app/frontend:ro
+    restart: unless-stopped

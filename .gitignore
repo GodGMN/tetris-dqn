@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Keep only the 3 showcase checkpoints in git (~20 MB total)
+checkpoints/*.pt
+!checkpoints/baseline_random.pt
+!checkpoints/best_model_v2.pt
+!checkpoints/v3_ep_35773_1797886783.pt
